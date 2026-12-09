@@ -53,14 +53,14 @@ INSERT INTO modules (id, course_id, position, title, description) VALUES
     ('d1000002-2222-2222-2222-222222222222', 'b1111111-1111-1111-1111-111111111111', 2,
      'Архитектурные шаблоны клиентской и серверной части', 'Шаблоны MVC, MVP, микросервисы и шлюзы API Gateway.');
 
--- Занятия (уроки) Модуля 1
+-- Занятия Модуля 1
 INSERT INTO lessons (id, module_id, position, title, content) VALUES
     ('d2000001-1111-1111-1111-111111111111', 'd1000001-1111-1111-1111-111111111111', 1,
      'Протоколы HTTP/HTTPS, структура запросов и заголовков', 'Учебные материалы по формату стартовой строки HTTP, заголовкам и телу сообщения...'),
     ('d2000002-2222-2222-2222-222222222222', 'd1000001-1111-1111-1111-111111111111', 2,
      'Принципы архитектуры REST и дизайн API', 'Шесть ограничений архитектурного стиля REST, идемпотентность HTTP-методов...');
 
--- Занятия (уроки) Модуля 2
+-- Занятия Модуля 2
 INSERT INTO lessons (id, module_id, position, title, content) VALUES
     ('d2000003-3333-3333-3333-333333333333', 'd1000002-2222-2222-2222-222222222222', 1,
      'Шаблоны MVC, MVP и компонентный подход', 'Разделение ответственности модели, представления и контроллера...'),
@@ -70,7 +70,7 @@ INSERT INTO lessons (id, module_id, position, title, content) VALUES
 -- Проверочный тест Модуля 1
 INSERT INTO tests (id, module_id, title, passing_score_percent, time_limit_minutes) VALUES
     ('d3000001-1111-1111-1111-111111111111', 'd1000001-1111-1111-1111-111111111111',
-     'Контрольное тестирование: Сетевые протоколы и REST API', 75, 20);
+     'Проверочный тест: Сетевые протоколы и REST API', 75, 20);
 
 -- Вопросы к тесту Модуля 1
 INSERT INTO questions (id, test_id, position, question_text, question_type, points) VALUES
@@ -100,12 +100,21 @@ INSERT INTO answer_options (id, question_id, position, answer_text, is_correct) 
     ('d5000009-9999-9999-9999-999999999999', 'd4000003-3333-3333-3333-333333333333', 3, 'Cacheable', false);
 
 -- ------------------------------------------------------------
--- 5. ЗАЧИСЛЕНИЯ, ОБУЧЕНИЕ И РЕЗУЛЬТАТЫ СТУДЕНТОВ
+-- 5. ЗАПИСИ НА КУРСЫ, ОБУЧЕНИЕ И РЕЗУЛЬТАТЫ СТУДЕНТОВ
 -- ------------------------------------------------------------
 
--- Студент Смирнов зачислен на курс "Архитектура веб-приложений" (активен, прогресс 75%)
+-- Модуль и занятия курса "Проектирование реляционных баз данных"
+INSERT INTO modules (id, course_id, position, title, description) VALUES
+    ('d1000003-3333-3333-3333-333333333333', 'b2222222-2222-2222-2222-222222222222', 1,
+     'Нормализация и ключи в PostgreSQL', 'Первичные и внешние ключи, нормальные формы 1НФ–3НФ.');
+
+INSERT INTO lessons (id, module_id, position, title, content) VALUES
+    ('d2000005-5555-5555-5555-555555555555', 'd1000003-3333-3333-3333-333333333333', 1,
+     'Проектирование таблиц и ограничений', 'Учебный материал по ограничениям целостности PostgreSQL...');
+
+-- Студент Смирнов записан на курс "Архитектура веб-приложений" (3 занятия + 1 тест из 4+1 = 80%)
 INSERT INTO enrollments (id, student_id, course_id, progress_percent, status, enrolled_at) VALUES
-    ('e1111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333', 'b1111111-1111-1111-1111-111111111111', 75, 'active', now() - INTERVAL '5 days');
+    ('e1111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333', 'b1111111-1111-1111-1111-111111111111', 80, 'active', now() - INTERVAL '5 days');
 
 -- Завершенные занятия Смирновым (3 из 4)
 INSERT INTO lesson_completions (id, enrollment_id, lesson_id, completed_at) VALUES
@@ -133,6 +142,9 @@ INSERT INTO attempt_answer_options (attempt_answer_id, option_id) VALUES
 INSERT INTO enrollments (id, student_id, course_id, progress_percent, status, enrolled_at) VALUES
     ('e2222222-2222-2222-2222-222222222222', '44444444-4444-4444-4444-444444444444', 'b2222222-2222-2222-2222-222222222222', 100, 'completed', now() - INTERVAL '15 days');
 
+INSERT INTO lesson_completions (id, enrollment_id, lesson_id, completed_at) VALUES
+    ('d6000004-4444-4444-4444-444444444444', 'e2222222-2222-2222-2222-222222222222', 'd2000005-5555-5555-5555-555555555555', now() - INTERVAL '2 days');
+
 -- Электронный сертификат об окончании курса
 INSERT INTO certificates (id, enrollment_id, certificate_number, issued_at) VALUES
     ('d8000001-1111-1111-1111-111111111111', 'e2222222-2222-2222-2222-222222222222', 'СЕРТ-2026-10-00891', now() - INTERVAL '1 day');
@@ -144,4 +156,4 @@ INSERT INTO certificates (id, enrollment_id, certificate_number, issued_at) VALU
 -- История модерации курса Node.js (отклонение администратором с замечаниями)
 INSERT INTO moderation_decisions (id, course_id, admin_id, decision, comment, decided_at) VALUES
     ('d9000001-1111-1111-1111-111111111111', 'b3333333-3333-3333-3333-333333333333', '11111111-1111-1111-1111-111111111111',
-     'rejected', 'В модуле 2 отсутствует контрольное тестирование, предусмотренное регламентом.', now() - INTERVAL '2 days');
+     'rejected', 'В модуле 2 недостаточно теоретических примеров по теме раздела.', now() - INTERVAL '2 days');
