@@ -51,7 +51,7 @@ CREATE TABLE algorithms (
 CREATE TABLE theory_materials (
     material_id  SERIAL PRIMARY KEY,
     section      VARCHAR(20)  NOT NULL CHECK (section IN ('method', 'metrics')),
-    algorithm_id INT          REFERENCES algorithms(algorithm_id) ON DELETE SET NULL,
+    algorithm_id INT          REFERENCES algorithms(algorithm_id) ON DELETE RESTRICT,
     title        VARCHAR(255) NOT NULL,
     content      TEXT         NOT NULL,
     updated_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -73,7 +73,8 @@ CREATE TABLE datasets (
     file_path   VARCHAR(500) NOT NULL UNIQUE,
     file_size   BIGINT       NOT NULL
                 CHECK (file_size > 0 AND file_size <= 104857600),  -- до 100 МБ (НФТ)
-    uploaded_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    uploaded_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (dataset_id, user_id)
 );
 
 CREATE INDEX idx_datasets_user ON datasets(user_id);
@@ -83,7 +84,7 @@ CREATE INDEX idx_datasets_user ON datasets(user_id);
 CREATE TABLE experiments (
     experiment_id   SERIAL PRIMARY KEY,
     user_id         INT          NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-    dataset_id      INT          NOT NULL REFERENCES datasets(dataset_id) ON DELETE RESTRICT,
+    dataset_id      INT          NOT NULL,
     algorithm_id    INT          NOT NULL REFERENCES algorithms(algorithm_id) ON DELETE RESTRICT,
     task_type       VARCHAR(20)  NOT NULL
                     CHECK (task_type IN ('regression', 'classification')),
@@ -95,6 +96,7 @@ CREATE TABLE experiments (
     finished_at     TIMESTAMP,
     error_message   TEXT,
     plot_data       JSONB,                               -- данные для графиков / матрицы ошибок
+    FOREIGN KEY (dataset_id, user_id) REFERENCES datasets(dataset_id, user_id),
     CHECK (NOT (target_column = ANY (feature_columns))),
     CHECK (finished_at IS NULL OR finished_at >= started_at),
     CHECK ((status = 'running') = (finished_at IS NULL))

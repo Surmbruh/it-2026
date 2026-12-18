@@ -92,8 +92,11 @@ BEGIN;
 WITH e AS (
     INSERT INTO experiments (user_id, dataset_id, algorithm_id, task_type,
                              target_column, feature_columns)
-    VALUES (2, 3, (SELECT algorithm_id FROM algorithms WHERE code = 'random_forest'),
-            'classification', 'survived', ARRAY['pclass', 'age'])
+    SELECT d.user_id, d.dataset_id, a.algorithm_id,
+           'classification', 'survived', ARRAY['pclass', 'age']
+    FROM datasets d
+    CROSS JOIN algorithms a
+    WHERE d.user_id = 2 AND d.dataset_id = 3 AND a.code = 'random_forest'
     RETURNING experiment_id
 )
 INSERT INTO experiment_settings (experiment_id, param_name, param_value)
@@ -103,21 +106,29 @@ COMMIT;
 
 -- Обучение завершилось успешно: дополнить запись, сохранить метрики и модель
 BEGIN;
-UPDATE experiments
-SET status = 'completed', finished_at = CURRENT_TIMESTAMP,
-    plot_data = '{"type": "confusion_matrix", "labels": [0, 1], "matrix": [[95, 15], [20, 49]]}'
-WHERE experiment_id = 5;
-INSERT INTO experiment_metrics (experiment_id, metric_name, metric_value) VALUES
-    (5, 'accuracy', 0.8045), (5, 'precision', 0.7656), (5, 'recall', 0.7101),
-    (5, 'f1_score', 0.7368), (5, 'roc_auc', 0.8512);
-INSERT INTO trained_models (experiment_id, file_path) VALUES (5, '/data/models/5.joblib');
+WITH completed AS (
+    UPDATE experiments
+    SET status = 'completed', finished_at = CURRENT_TIMESTAMP,
+        plot_data = '{"type": "confusion_matrix", "labels": [0, 1], "matrix": [[95, 15], [20, 49]]}'
+    WHERE experiment_id = 5 AND status = 'running'
+      AND started_at + INTERVAL '5 minutes' > CURRENT_TIMESTAMP
+    RETURNING experiment_id
+), metrics AS (
+    INSERT INTO experiment_metrics (experiment_id, metric_name, metric_value)
+    SELECT c.experiment_id, m.name, m.value
+    FROM completed c
+    CROSS JOIN (VALUES ('accuracy', 0.8045), ('precision', 0.7656), ('recall', 0.7101),
+                       ('f1_score', 0.7368), ('roc_auc', 0.8512)) AS m(name, value)
+)
+INSERT INTO trained_models (experiment_id, file_path)
+SELECT experiment_id, '/data/models/5.joblib' FROM completed;
 COMMIT;
 
 -- Обучение завершилось ошибкой
 UPDATE experiments
 SET status = 'failed', finished_at = CURRENT_TIMESTAMP,
     error_message = 'Столбец age содержит нечисловые значения'
-WHERE experiment_id = 6;
+WHERE experiment_id = 6 AND status = 'running';
 
 -- Результаты обучения (страница результатов)
 SELECT metric_name, metric_value
@@ -138,10 +149,21 @@ LEFT JOIN experiments e ON e.user_id = u.user_id
 WHERE u.user_id = 1
 GROUP BY u.user_id;
 
--- Редактирование профиля
+-- Смена имени не требует повторного подтверждения
 UPDATE users
-SET name = 'Иван Петров-Водкин', email = 'ivan.p@example.com', updated_at = CURRENT_TIMESTAMP
+SET name = 'Иван Петров-Водкин', updated_at = CURRENT_TIMESTAMP
 WHERE user_id = 1;
+
+-- Смена e-mail: сохранить адрес, деактивировать запись и заменить токен
+BEGIN;
+UPDATE users
+SET email = 'ivan.p@example.com', status = 'inactive', updated_at = CURRENT_TIMESTAMP
+WHERE user_id = 1;
+DELETE FROM account_activation_tokens WHERE user_id = 1;
+INSERT INTO account_activation_tokens (token, user_id, expires_at)
+VALUES ('1e0a7c3e2d4b5a68978f90a1b2c3d4e5', 1, CURRENT_TIMESTAMP + INTERVAL '24 hours');
+COMMIT;
+-- Приложение отзывает действующие сеансы, затем отправляет одно письмо.
 
 -- История экспериментов: дата, алгоритм, датасет, ключевая метрика, статус
 -- (фильтры по алгоритму и статусу — необязательные параметры)
@@ -163,11 +185,12 @@ WHERE e.user_id = 1
   AND (NULL::text IS NULL OR e.status = NULL::text)      -- фильтр по статусу
 ORDER BY e.started_at DESC;
 
--- Детали эксперимента: постановка задачи и доступна ли модель для скачивания
+-- Детали эксперимента: постановка задачи и срок модели; наличие файла проверяет приложение
 SELECT e.experiment_id, a.name AS algorithm, d.name AS dataset, e.task_type,
        e.target_column, e.feature_columns, e.status, e.started_at, e.finished_at,
        e.error_message, e.plot_data,
-       (tm.model_id IS NOT NULL AND tm.expires_at > CURRENT_TIMESTAMP) AS model_available
+       (e.status = 'completed' AND tm.model_id IS NOT NULL
+           AND tm.expires_at > CURRENT_TIMESTAMP) AS model_within_term
 FROM experiments e
 JOIN algorithms a ON a.algorithm_id = e.algorithm_id
 JOIN datasets  d ON d.dataset_id  = e.dataset_id
@@ -186,11 +209,11 @@ FROM experiment_metrics
 WHERE experiment_id = 4
 ORDER BY result_id;
 
--- Скачать модель (только свою и только пока она хранится)
+-- Скачать модель: приложение также проверяет наличие файла перед выдачей
 SELECT tm.file_path
 FROM trained_models tm
 JOIN experiments e ON e.experiment_id = tm.experiment_id
-WHERE tm.experiment_id = 4 AND e.user_id = 2
+WHERE tm.experiment_id = 4 AND e.user_id = 2 AND e.status = 'completed'
   AND tm.expires_at > CURRENT_TIMESTAMP;
 
 -- «Повторить с этими параметрами»: данные для заполнения страницы эксперимента
@@ -198,6 +221,7 @@ SELECT a.code AS algorithm, e.dataset_id, e.task_type, e.target_column, e.featur
        json_object_agg(s.param_name, s.param_value) AS hyperparameters
 FROM experiments e
 JOIN algorithms a ON a.algorithm_id = e.algorithm_id
+JOIN datasets d ON (d.dataset_id, d.user_id) = (e.dataset_id, e.user_id)
 LEFT JOIN experiment_settings s ON s.experiment_id = e.experiment_id
 WHERE e.experiment_id = 2 AND e.user_id = 1
 GROUP BY e.experiment_id, a.code;
