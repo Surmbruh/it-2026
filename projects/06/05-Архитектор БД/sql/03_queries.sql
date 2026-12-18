@@ -1,215 +1,128 @@
 -- ============================================================
--- Основные запросы для системы управления заданиями студентов
+-- Основные запросы системы «task control»
 -- ============================================================
 
+-- ID действующего студента определяется серверной сессией.
 
 -- ============================================================
--- 1. СТУДЕНТЫ
+-- УЧЁТНЫЕ ЗАПИСИ
 -- ============================================================
 
--- Вывести список студентов (без хешей паролей)
-SELECT student_id, name, email, created_at
-FROM students
-ORDER BY name;
+-- Собственный профиль. Пароль проверяется приложением, не сравнением строк в SQL.
+SELECT student_id,name,email FROM students WHERE student_id='00000000-0000-4000-8000-000000000001';
 
--- Найти студента по электронной почте
-SELECT student_id, name, email
-FROM students
-WHERE email = 'anna@example.org';
-
--- Пример регистрации нового студента.
--- Значение password_hash должно быть получено безопасным
--- алгоритмом хеширования в приложении.
--- INSERT INTO students (student_id, name, email, password_hash)
--- VALUES (
---     '00000000-0000-4000-8000-000000000006',
---     'Новый студент', 'new@example.org', '<password_hash>'
--- );
 
 -- ============================================================
--- 2. ГРУППЫ И УЧАСТНИКИ
+-- ГРУППЫ И УЧАСТНИКИ
 -- ============================================================
 
--- Список групп конкретного студента и его роль в каждой группе
-SELECT g.group_id, g.name AS group_name, gm.role, gm.joined_at
-FROM group_members gm
-JOIN groups g ON g.group_id = gm.group_id
-WHERE gm.student_id = '00000000-0000-4000-8000-000000000002'
-ORDER BY g.name;
+-- Свои группы и собственная роль.
+SELECT g.group_id,g.name,m.role FROM groups g JOIN group_members m USING(group_id)
+WHERE m.student_id='00000000-0000-4000-8000-000000000001' ORDER BY g.name;
 
--- Список участников конкретной группы
-SELECT s.student_id, s.name AS student_name, gm.role, gm.joined_at
-FROM group_members gm
-JOIN students s ON s.student_id = gm.student_id
-WHERE gm.group_id = '10000000-0000-4000-8000-000000000001'
-ORDER BY gm.role, s.name;
+-- Участники доступной группы: без чужих статусов и без хешей паролей.
+SELECT s.student_id,s.name,s.email,m.role,m.joined_at FROM group_members m JOIN students s USING(student_id)
+WHERE m.group_id='10000000-0000-4000-8000-000000000001'
+AND EXISTS(SELECT 1 FROM group_members own WHERE own.group_id=m.group_id
+ AND own.student_id='00000000-0000-4000-8000-000000000001') ORDER BY s.name;
 
--- Пример создания группы
--- INSERT INTO groups (group_id, name)
--- VALUES ('10000000-0000-4000-8000-000000000004', 'Новая группа');
-
--- Пример добавления существующего студента в существующую группу
--- INSERT INTO group_members (student_id, group_id, role)
--- VALUES (
---     '00000000-0000-4000-8000-000000000004',
---     '10000000-0000-4000-8000-000000000001',
---     'member'
--- );
-
--- Пример изменения роли участника
--- UPDATE group_members
--- SET role = 'admin'
--- WHERE student_id = '00000000-0000-4000-8000-000000000002'
---   AND group_id = '10000000-0000-4000-8000-000000000001';
 
 -- ============================================================
--- 3. ПРИГЛАСИТЕЛЬНЫЕ ССЫЛКИ
+-- ЛИЧНЫЕ ЗАДАЧИ
 -- ============================================================
 
--- Получить токен приглашения для конкретной группы
-SELECT g.name AS group_name, il.token, il.created_at
-FROM invite_links il
-JOIN groups g ON g.group_id = il.group_id
-WHERE g.group_id = '10000000-0000-4000-8000-000000000001';
+-- Личные задачи (включая готовые).
+SELECT * FROM tc_tasks('00000000-0000-4000-8000-000000000001','personal');
 
--- Найти группу по токену приглашения
-SELECT g.group_id, g.name AS group_name
-FROM invite_links il
-JOIN groups g ON g.group_id = il.group_id
-WHERE il.token = '30000000-0000-4000-8000-000000000002';
-
--- Пример перевыпуска токена приглашения
--- UPDATE invite_links
--- SET token = '30000000-0000-4000-8000-000000000004',
---     created_at = NOW()
--- WHERE group_id = '10000000-0000-4000-8000-000000000001';
 
 -- ============================================================
--- 4. ЛИЧНЫЕ И ГРУППОВЫЕ ЗАДАНИЯ
+-- ДАШБОРД И КАЛЕНДАРЬ
 -- ============================================================
 
--- Личные задания, созданные конкретным студентом
-SELECT task_id, title, description, due_at
-FROM tasks
-WHERE author_id = '00000000-0000-4000-8000-000000000001'
-  AND kind = 'personal'
-ORDER BY due_at;
+-- Дашборд Анны: только её доступные невыполненные задания и собственный статус.
+-- Сервер обходит страницы до конца, браузер включает фильтр после полной загрузки.
+SELECT * FROM tc_tasks('00000000-0000-4000-8000-000000000001','dashboard')
+ORDER BY due_at,task_id LIMIT 200 OFFSET 0;
 
--- Групповые задания с названием группы и автором
-SELECT t.task_id, t.title, g.name AS group_name,
-       s.name AS author_name, t.due_at
-FROM tasks t
-JOIN groups g ON g.group_id = t.group_id
-JOIN students s ON s.student_id = t.author_id
-WHERE t.kind = 'shared'
-ORDER BY t.due_at;
+-- Только просроченные задания этого студента; готовые уже исключены функцией.
+SELECT * FROM tc_tasks('00000000-0000-4000-8000-000000000001','dashboard')
+WHERE is_overdue ORDER BY due_at,task_id;
 
--- Задания конкретной группы по сроку выполнения
-SELECT task_id, title, description, due_at
-FROM tasks
-WHERE group_id = '10000000-0000-4000-8000-000000000001'
-ORDER BY due_at;
+-- Календарь ноября: полуоткрытый диапазон [from,to), с личными статусами.
+SELECT * FROM tc_tasks('00000000-0000-4000-8000-000000000001','calendar',
+ TIMESTAMPTZ '2026-11-01 00:00:00+03',TIMESTAMPTZ '2026-12-01 00:00:00+03');
 
--- Все просроченные задания
-SELECT task_id, title, kind, due_at
-FROM tasks
-WHERE due_at < NOW()
-ORDER BY due_at;
-
--- Пример создания личного задания
--- INSERT INTO tasks
---     (task_id, title, description, due_at, kind, author_id, group_id)
--- VALUES (
---     '20000000-0000-4000-8000-000000000008',
---     'Подготовить отчёт', 'Написать индивидуальный отчёт',
---     NOW() + INTERVAL '10 days', 'personal',
---     '00000000-0000-4000-8000-000000000001', NULL
--- );
-
--- Пример создания группового задания
--- INSERT INTO tasks
---     (task_id, title, description, due_at, kind, author_id, group_id)
--- VALUES (
---     '20000000-0000-4000-8000-000000000009',
---     'Подготовить презентацию', 'Общий доклад группы',
---     NOW() + INTERVAL '14 days', 'shared',
---     '00000000-0000-4000-8000-000000000001',
---     '10000000-0000-4000-8000-000000000001'
--- );
 
 -- ============================================================
--- 5. СТАТУСЫ ВЫПОЛНЕНИЯ
+-- ЛИЧНЫЕ СЧЁТЧИКИ
 -- ============================================================
 
--- Статусы всех студентов по конкретному заданию
-SELECT s.name AS student_name, ts.status, ts.changed_at
-FROM task_statuses ts
-JOIN students s ON s.student_id = ts.student_id
-WHERE ts.task_id = '20000000-0000-4000-8000-000000000001'
-ORDER BY s.name;
+-- Сводка для счётчиков и пустых состояний только текущего студента.
+-- Неделя примера: [02.11.2026 00:00+03, 09.11.2026 00:00+03).
+WITH available AS (SELECT * FROM tc_tasks('00000000-0000-4000-8000-000000000001','all'))
+SELECT count(*) AS total_accessible,
+ count(*) FILTER(WHERE status='done') AS done_count,
+ count(*) FILTER(WHERE status<>'done') AS pending_count,
+ count(*) FILTER(WHERE status<>'done' AND due_at>=TIMESTAMPTZ '2026-11-02 00:00:00+03'
+  AND due_at<TIMESTAMPTZ '2026-11-09 00:00:00+03') AS week_pending_count
+FROM available;
 
--- Все задания студента, для которых задан статус
-SELECT t.title, t.kind, t.due_at, ts.status, ts.changed_at
-FROM task_statuses ts
-JOIN tasks t ON t.task_id = ts.task_id
-WHERE ts.student_id = '00000000-0000-4000-8000-000000000002'
-ORDER BY t.due_at;
-
--- Пример создания индивидуального статуса
--- INSERT INTO task_statuses (student_id, task_id, status)
--- VALUES (
---     '00000000-0000-4000-8000-000000000003',
---     '20000000-0000-4000-8000-000000000002',
---     'not_started'
--- );
-
--- Пример изменения статуса с обновлением времени
--- UPDATE task_statuses
--- SET status = 'done', changed_at = NOW()
--- WHERE student_id = '00000000-0000-4000-8000-000000000001'
---   AND task_id = '20000000-0000-4000-8000-000000000001';
 
 -- ============================================================
--- 6. СТАТИСТИКА И ОТЧЁТЫ
+-- СОЗДАНИЕ, ИЗМЕНЕНИЕ И УДАЛЕНИЕ
 -- ============================================================
 
--- Количество участников в каждой группе
-SELECT g.group_id, g.name AS group_name,
-       COUNT(gm.student_id) AS members_count
-FROM groups g
-LEFT JOIN group_members gm ON gm.group_id = g.group_id
-GROUP BY g.group_id, g.name
-ORDER BY g.name;
+-- Пример транзакций сервиса; ROLLBACK сохраняет исходные тестовые данные.
+BEGIN;
+SELECT tc_create_group('00000000-0000-4000-8000-000000000001',
+ '10000000-0000-4000-8000-000000000010','Новая проектная группа','30000000-0000-4000-8000-000000000010');
+SELECT tc_join_group('00000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000010');
+SELECT tc_promote_member('00000000-0000-4000-8000-000000000001',
+ '10000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000002');
+SELECT tc_rotate_invite('00000000-0000-4000-8000-000000000001',
+ '10000000-0000-4000-8000-000000000010','30000000-0000-4000-8000-000000000011');
+SELECT tc_create_task('00000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000010',
+ 'Новая задача',NULL,now()+interval '2 days','shared','10000000-0000-4000-8000-000000000010');
+SELECT tc_set_status('00000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000010','in_progress');
+SELECT tc_update_task('00000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000010',
+ 'Обновлённая задача',NULL,now()+interval '3 days');
+SELECT tc_remove_member('00000000-0000-4000-8000-000000000001',
+ '10000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000001');
+-- Автор вышел, но задание сохранилось; оставшийся админ может удалить его.
+SELECT tc_delete_task('00000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000010');
+SELECT tc_delete_group('00000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000010');
+SET CONSTRAINTS ALL IMMEDIATE;
+ROLLBACK;
 
--- Число личных и групповых заданий
-SELECT kind, COUNT(*) AS tasks_count
-FROM tasks
-GROUP BY kind
-ORDER BY kind;
 
--- Количество статусов по типам
-SELECT status, COUNT(*) AS students_tasks_count
-FROM task_statuses
-GROUP BY status
-ORDER BY status;
+-- ============================================================
+-- ПРОВЕРКА ПРАВ И ЦЕЛОСТНОСТИ
+-- ============================================================
 
--- Статистика выполнения каждого задания (среди записанных статусов)
-SELECT t.task_id, t.title,
-       COUNT(ts.student_id) AS statuses_count,
-       COUNT(*) FILTER (WHERE ts.status = 'done') AS done_count,
-       COUNT(*) FILTER (WHERE ts.status = 'in_progress') AS in_progress_count,
-       COUNT(*) FILTER (WHERE ts.status = 'not_started') AS not_started_count
-FROM tasks t
-LEFT JOIN task_statuses ts ON ts.task_id = t.task_id
-GROUP BY t.task_id, t.title
-ORDER BY t.title;
-
--- Число групп и групповых заданий у каждого студента
-SELECT s.student_id, s.name,
-       COUNT(DISTINCT gm.group_id) AS groups_count,
-       COUNT(DISTINCT t.task_id) AS authored_shared_tasks_count
-FROM students s
-LEFT JOIN group_members gm ON gm.student_id = s.student_id
-LEFT JOIN tasks t ON t.author_id = s.student_id AND t.kind = 'shared'
-GROUP BY s.student_id, s.name
-ORDER BY s.name;
+-- Проверки на чистом наборе 02_test_data.sql. Все изменения откатываются.
+BEGIN;
+DO $$
+DECLARE n INT; denied BOOLEAN:=false;
+BEGIN
+ SELECT count(*) INTO n FROM task_statuses;
+ IF n<>12 THEN RAISE EXCEPTION 'Ожидалось 12 начальных статусов, получено %',n; END IF;
+ IF (SELECT author_id FROM tasks WHERE task_id='20000000-0000-4000-8000-000000000002')
+  <>'00000000-0000-4000-8000-000000000001'::uuid THEN RAISE EXCEPTION 'Автор должен быть Анна'; END IF;
+ IF (SELECT status FROM tc_tasks('00000000-0000-4000-8000-000000000003','all')
+  WHERE task_id='20000000-0000-4000-8000-000000000002')<>'not_started' THEN RAISE EXCEPTION 'Ошибка неявного статуса'; END IF;
+ IF tc_can_access('00000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000006')
+  THEN RAISE EXCEPTION 'Чужая личная задача видна'; END IF;
+ BEGIN
+  PERFORM tc_remove_member('00000000-0000-4000-8000-000000000001',
+   '10000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001');
+ EXCEPTION WHEN raise_exception THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'Последний админ смог выйти'; END IF;
+ PERFORM tc_set_status('00000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000002','in_progress');
+ PERFORM tc_set_status('00000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000002','done');
+ SELECT count(*) INTO n FROM task_statuses WHERE student_id='00000000-0000-4000-8000-000000000003'
+  AND task_id='20000000-0000-4000-8000-000000000002';
+ IF n<>1 THEN RAISE EXCEPTION 'UPSERT создал дубликат'; END IF;
+ RAISE NOTICE 'Приёмочные проверки пройдены';
+END $$;
+SET CONSTRAINTS ALL IMMEDIATE;
+ROLLBACK;
