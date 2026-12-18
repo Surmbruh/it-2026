@@ -1,6 +1,8 @@
 -- Примеры запросов после 01_create_database.sql и 02_test_data.sql.
 -- Здесь user_id = 1 и даты заданы явно для воспроизводимого результата.
 -- В приложении владелец берётся из сессии, значения передаются параметрами.
+-- В Q06–Q12 сначала блокируется строка ревизии владельца.
+-- Без неё изменение не выполняется. В сервисе нулевой результат не означает успех.
 -- Все примеры изменения заканчиваются ROLLBACK: исходный набор сохраняется.
 
 -- Q01. Активные категории для нового расхода (UC-05).
@@ -54,10 +56,12 @@ FROM finance_revision WHERE user_id = 1;
 -- Нулевая строка результата означает, что запись не была создана:
 -- приложение должно сообщить об ошибке выбора категории или состояния счётчика.
 BEGIN;
-WITH allowed_category AS (
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), allowed_category AS (
     SELECT c.id, c.user_id
     FROM finance_category c
-    JOIN finance_revision r ON r.user_id = c.user_id
+    JOIN locked_owner r ON r.user_id = c.user_id
     WHERE c.id = 1 AND c.user_id = 1 AND NOT c.is_archived
     FOR UPDATE OF c
 ), added AS (
@@ -84,10 +88,12 @@ ROLLBACK;
 -- Q07. Исправление суммы своего расхода (UC-06).
 -- Категория остаётся прежней. При её смене нужны проверки и блокировка Q06.
 BEGIN;
-WITH changed AS (
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), changed AS (
     UPDATE finance_expense
     SET amount_minor = 12500, updated_at = CURRENT_TIMESTAMP
-    WHERE id = 3 AND user_id = 1
+    WHERE id = 3 AND user_id = (SELECT user_id FROM locked_owner)
     RETURNING user_id
 )
 UPDATE finance_revision r SET revision = r.revision + 1
@@ -99,8 +105,10 @@ ROLLBACK;
 
 -- Q08. Удаление своего расхода после подтверждения (UC-07).
 BEGIN;
-WITH removed AS (
-    DELETE FROM finance_expense WHERE id = 3 AND user_id = 1
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), removed AS (
+    DELETE FROM finance_expense WHERE id = 3 AND user_id = (SELECT user_id FROM locked_owner)
     RETURNING user_id
 )
 UPDATE finance_revision r SET revision = r.revision + 1
@@ -110,9 +118,12 @@ ROLLBACK;
 
 -- Q09. Создание категории (UC-08).
 BEGIN;
-WITH added AS (
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), added AS (
     INSERT INTO finance_category (user_id, name)
-    VALUES (1, 'Здоровье') RETURNING user_id
+    SELECT user_id, 'Здоровье' FROM locked_owner
+    RETURNING user_id
 )
 UPDATE finance_revision r SET revision = r.revision + 1
 FROM added c WHERE r.user_id = c.user_id
@@ -121,9 +132,11 @@ ROLLBACK;
 
 -- Q10. Переименование меняет название и в истории (UC-09).
 BEGIN;
-WITH changed AS (
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), changed AS (
     UPDATE finance_category SET name = 'Покупки'
-    WHERE id = 1 AND user_id = 1 RETURNING user_id
+    WHERE id = 1 AND user_id = (SELECT user_id FROM locked_owner) RETURNING user_id
 )
 UPDATE finance_revision r SET revision = r.revision + 1
 FROM changed c WHERE r.user_id = c.user_id
@@ -133,9 +146,11 @@ ROLLBACK;
 -- Q11. Архивирование (UC-10); восстановление использует is_archived = false.
 -- UPDATE блокирует ту же строку, которую Q06 читает FOR UPDATE.
 BEGIN;
-WITH changed AS (
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), changed AS (
     UPDATE finance_category SET is_archived = true
-    WHERE id = 2 AND user_id = 1 AND NOT is_archived
+    WHERE id = 2 AND user_id = (SELECT user_id FROM locked_owner) AND NOT is_archived
     RETURNING user_id
 )
 UPDATE finance_revision r SET revision = r.revision + 1
@@ -151,9 +166,11 @@ ROLLBACK;
 -- Q12. Удаление пустой категории (UC-11).
 -- NOT EXISTS даёт понятный результат, FK дополнительно защищает от гонки.
 BEGIN;
-WITH removed AS (
+WITH locked_owner AS (
+    SELECT user_id FROM finance_revision WHERE user_id = 1 FOR UPDATE
+), removed AS (
     DELETE FROM finance_category c
-    WHERE c.id = 3 AND c.user_id = 1
+    WHERE c.id = 3 AND c.user_id = (SELECT user_id FROM locked_owner)
       AND NOT EXISTS (
           SELECT 1 FROM finance_expense e
           WHERE (e.category_id, e.user_id) = (c.id, c.user_id)

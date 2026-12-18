@@ -68,7 +68,7 @@ CREATE TABLE modules (
     UNIQUE (course_id, position)
 );
 
--- Учебные занятия (уроки)
+-- Учебные занятия
 CREATE TABLE lessons (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     module_id UUID NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
@@ -93,7 +93,7 @@ CREATE TABLE questions (
     test_id UUID NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
     position INTEGER NOT NULL CHECK (position > 0),
     question_text TEXT NOT NULL CHECK (length(trim(question_text)) > 0),
-    question_type VARCHAR(20) NOT NULL CHECK (question_type IN ('single', 'multiple', 'text')),
+    question_type VARCHAR(20) NOT NULL CHECK (question_type IN ('single', 'multiple')),
     points INTEGER NOT NULL CHECK (points > 0),
     UNIQUE (test_id, position)
 );
@@ -112,13 +112,13 @@ CREATE TABLE answer_options (
 -- 3. МОДУЛЬ: ОБУЧЕНИЕ, ТЕСТИРОВАНИЕ И СЕРТИФИКАЦИЯ
 -- ------------------------------------------------------------
 
--- Зачисление студентов на курс
+-- Записи студентов на курс
 CREATE TABLE enrollments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     student_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     course_id UUID NOT NULL REFERENCES courses(id) ON DELETE RESTRICT,
     progress_percent SMALLINT NOT NULL DEFAULT 0 CHECK (progress_percent BETWEEN 0 AND 100),
-    status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'withdrawn')),
+    status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
     enrolled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (student_id, course_id)
 );
@@ -153,7 +153,6 @@ CREATE TABLE attempt_answers (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     attempt_id UUID NOT NULL REFERENCES test_attempts(id) ON DELETE CASCADE,
     question_id UUID NOT NULL REFERENCES questions(id) ON DELETE RESTRICT,
-    text_answer TEXT,
     is_correct BOOLEAN,
     UNIQUE (attempt_id, question_id)
 );

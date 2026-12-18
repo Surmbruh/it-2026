@@ -1,5 +1,5 @@
 -- Учебные данные для пустой схемы после 01_create_database.sql.
--- example.invalid и имена клубов обозначают вымышленные данные.
+-- example.invalid и названия теннисных центров обозначают вымышленные данные.
 BEGIN;
 SET LOCAL search_path = sygraem,public;
 

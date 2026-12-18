@@ -174,7 +174,7 @@ SELECT count(*) AS requests,count(first_agreement_at) AS with_agreement,
        avg(first_agreement_at-published_at) AS mean_time_to_agreement
 FROM per_request;
 
--- Повторная игра: последующая подтверждённая встреча той же пары.
+-- Повторная игра: последующая игра той же пары с двумя ответами «Да».
 PREPARE repeated_games AS
 WITH games AS (
     SELECT a.agreement_id,least(a.sender_id,a.recipient_id) AS first_player,

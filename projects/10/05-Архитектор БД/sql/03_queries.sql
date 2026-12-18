@@ -78,7 +78,7 @@ WHERE EXISTS (
 ON CONFLICT (student_id, course_id) DO NOTHING
 RETURNING id, progress_percent, status;
 
--- Получение программы курса со статусом прохождения уроков студентом
+-- Получение программы курса со статусом прохождения занятий студентом
 SELECT m.id AS module_id, m.position AS module_pos, m.title AS module_title,
        l.id AS lesson_id, l.position AS lesson_pos, l.title AS lesson_title,
        CASE WHEN lc.id IS NOT NULL THEN true ELSE false END AS is_completed
@@ -88,12 +88,12 @@ LEFT JOIN lesson_completions lc ON lc.lesson_id = l.id AND lc.enrollment_id = :e
 WHERE m.course_id = :course_id
 ORDER BY m.position, l.position;
 
--- Отметка о завершении урока
+-- Отметка о завершении занятия
 INSERT INTO lesson_completions (enrollment_id, lesson_id)
 VALUES (:enrollment_id, :lesson_id)
 ON CONFLICT (enrollment_id, lesson_id) DO NOTHING;
 
--- Пересчет суммарного прогресса зачисления (доля пройденных занятий и сданных тестов)
+-- Пересчет суммарного прогресса записи на курс (доля пройденных занятий и сданных тестов)
 WITH course_stats AS (
     SELECT
         COUNT(DISTINCT l.id) AS total_lessons,
@@ -143,11 +143,10 @@ WITH answers_score AS (
             WHEN q.question_type = 'single' THEN
                 BOOL_AND(ao.is_correct) AND COUNT(aao.option_id) = 1
             -- Для множественного выбора: выбраны все верные и ни одного неверного
-            WHEN q.question_type = 'multiple' THEN
+            ELSE
                 (SELECT COUNT(*) FROM answer_options WHERE question_id = q.id AND is_correct = true) =
                 COUNT(CASE WHEN ao.is_correct = true THEN 1 END)
                 AND COUNT(CASE WHEN ao.is_correct = false THEN 1 END) = 0
-            ELSE false
         END AS is_question_correct
     FROM attempt_answers aa
     JOIN questions q ON q.id = aa.question_id
@@ -175,11 +174,40 @@ FROM totals
 WHERE test_attempts.id = :attempt_id
 RETURNING test_attempts.score_percent, test_attempts.status;
 
+-- Пересчет прогресса записи на курс после успешного прохождения теста
+WITH course_stats AS (
+    SELECT COUNT(DISTINCT l.id) AS total_lessons, COUNT(DISTINCT t.id) AS total_tests
+    FROM enrollments e
+    JOIN courses c ON c.id = e.course_id
+    LEFT JOIN modules m ON m.course_id = c.id
+    LEFT JOIN lessons l ON l.module_id = m.id
+    LEFT JOIN tests t ON t.module_id = m.id
+    WHERE e.id = :enrollment_id
+),
+student_stats AS (
+    SELECT COUNT(DISTINCT lc.lesson_id) AS done_lessons, COUNT(DISTINCT ta.test_id) AS passed_tests
+    FROM enrollments e
+    LEFT JOIN lesson_completions lc ON lc.enrollment_id = e.id
+    LEFT JOIN test_attempts ta ON ta.enrollment_id = e.id AND ta.status = 'passed'
+    WHERE e.id = :enrollment_id
+)
+UPDATE enrollments
+SET progress_percent = LEAST(100, ROUND(
+    (student_stats.done_lessons + student_stats.passed_tests)::numeric /
+    NULLIF(course_stats.total_lessons + course_stats.total_tests, 0) * 100
+)::smallint)
+FROM course_stats, student_stats
+WHERE enrollments.id = :enrollment_id;
+
 -- ------------------------------------------------------------
 -- 5. СЕРТИФИКАЦИЯ (ВИ-3.4)
 -- ------------------------------------------------------------
 
--- Генерация сертификата при достижении 100% прогресса
+-- Завершение записи на курс и генерация сертификата при достижении 100% прогресса
+UPDATE enrollments
+SET status = 'completed'
+WHERE id = :enrollment_id AND progress_percent = 100 AND status = 'active';
+
 INSERT INTO certificates (enrollment_id, certificate_number, issued_at)
 SELECT e.id, 'СЕРТ-' || to_char(now(), 'YYYY-MM-') || lpad(floor(random() * 90000 + 10000)::text, 5, '0'), now()
 FROM enrollments e
