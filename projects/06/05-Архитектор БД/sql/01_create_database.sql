@@ -39,7 +39,7 @@ CREATE TABLE groups (
 );
 
 -- ============================================================
--- 4. УЧАСТИЕ В ГРУППАХ
+-- 4. УЧАСТНИКИ ГРУПП
 -- ============================================================
 
 CREATE TABLE group_members (
@@ -54,11 +54,10 @@ CREATE INDEX idx_group_members_group_id
     ON group_members(group_id);
 
 -- ============================================================
--- 5. ССЫЛКИ ПРИГЛАШЕНИЯ
+-- 5. ПРИГЛАСИТЕЛЬНЫЕ ССЫЛКИ
 -- ============================================================
 
--- PRIMARY KEY по group_id допускает не больше одной ссылки приглашения на группу.
--- Приложение создаёт ссылку вместе с группой.
+-- PRIMARY KEY по group_id: одна актуальная запись-приглашение на группу.
 CREATE TABLE invite_links (
     group_id UUID PRIMARY KEY REFERENCES groups(group_id),
     token UUID NOT NULL UNIQUE,
@@ -92,7 +91,7 @@ CREATE INDEX idx_tasks_author_due_at
 -- 7. СТАТУСЫ ЗАДАНИЙ
 -- ============================================================
 
--- Для пары (студент, задание) хранится не более одной записи. Без записи статус «не начато».
+-- Для одной пары (студент, задание) хранится один текущий статус.
 CREATE TABLE task_statuses (
     student_id UUID NOT NULL REFERENCES students(student_id),
     task_id UUID NOT NULL REFERENCES tasks(task_id),

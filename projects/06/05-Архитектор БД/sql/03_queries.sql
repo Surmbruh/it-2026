@@ -38,28 +38,23 @@ WHERE gm.student_id = '00000000-0000-4000-8000-000000000002'
 ORDER BY g.name;
 
 -- Список участников конкретной группы
-SELECT s.student_id, s.name AS student_name, s.email, gm.role, gm.joined_at
+SELECT s.student_id, s.name AS student_name, gm.role, gm.joined_at
 FROM group_members gm
 JOIN students s ON s.student_id = gm.student_id
 WHERE gm.group_id = '10000000-0000-4000-8000-000000000001'
 ORDER BY gm.role, s.name;
 
--- Пример создания группы вместе с участием создателя и ссылкой приглашения
--- BEGIN;
+-- Пример создания группы
 -- INSERT INTO groups (group_id, name)
 -- VALUES ('10000000-0000-4000-8000-000000000004', 'Новая группа');
--- INSERT INTO group_members (student_id, group_id, role)
--- VALUES ('00000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000004', 'admin');
--- INSERT INTO invite_links (group_id, token)
--- VALUES ('10000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000005');
--- COMMIT;
 
--- Пример вступления по ссылке приглашения. Повторный переход сохраняет роль и статусы.
+-- Пример добавления существующего студента в существующую группу
 -- INSERT INTO group_members (student_id, group_id, role)
--- SELECT '00000000-0000-4000-8000-000000000004', group_id, 'member'
--- FROM invite_links
--- WHERE token = '30000000-0000-4000-8000-000000000001'
--- ON CONFLICT (student_id, group_id) DO NOTHING;
+-- VALUES (
+--     '00000000-0000-4000-8000-000000000004',
+--     '10000000-0000-4000-8000-000000000001',
+--     'member'
+-- );
 
 -- Пример изменения роли участника
 -- UPDATE group_members
@@ -68,39 +63,39 @@ ORDER BY gm.role, s.name;
 --   AND group_id = '10000000-0000-4000-8000-000000000001';
 
 -- ============================================================
--- 3. ССЫЛКИ ПРИГЛАШЕНИЯ
+-- 3. ПРИГЛАСИТЕЛЬНЫЕ ССЫЛКИ
 -- ============================================================
 
--- Получить токен ссылки приглашения для конкретной группы
+-- Получить токен приглашения для конкретной группы
 SELECT g.name AS group_name, il.token, il.created_at
 FROM invite_links il
 JOIN groups g ON g.group_id = il.group_id
 WHERE g.group_id = '10000000-0000-4000-8000-000000000001';
 
--- Найти группу по токену из ссылки приглашения
+-- Найти группу по токену приглашения
 SELECT g.group_id, g.name AS group_name
 FROM invite_links il
 JOIN groups g ON g.group_id = il.group_id
 WHERE il.token = '30000000-0000-4000-8000-000000000002';
 
--- Пример перевыпуска ссылки приглашения. Старый токен перестаёт работать.
+-- Пример перевыпуска токена приглашения
 -- UPDATE invite_links
 -- SET token = '30000000-0000-4000-8000-000000000004',
 --     created_at = NOW()
 -- WHERE group_id = '10000000-0000-4000-8000-000000000001';
 
 -- ============================================================
--- 4. ЛИЧНЫЕ ЗАДАЧИ И ОБЩИЕ ЗАДАНИЯ
+-- 4. ЛИЧНЫЕ И ГРУППОВЫЕ ЗАДАНИЯ
 -- ============================================================
 
--- Личные задачи, созданные конкретным студентом
+-- Личные задания, созданные конкретным студентом
 SELECT task_id, title, description, due_at
 FROM tasks
 WHERE author_id = '00000000-0000-4000-8000-000000000001'
   AND kind = 'personal'
 ORDER BY due_at;
 
--- Общие задания с названием группы и автором
+-- Групповые задания с названием группы и автором
 SELECT t.task_id, t.title, g.name AS group_name,
        s.name AS author_name, t.due_at
 FROM tasks t
@@ -109,27 +104,19 @@ JOIN students s ON s.student_id = t.author_id
 WHERE t.kind = 'shared'
 ORDER BY t.due_at;
 
--- Задания конкретной группы по сроку сдачи
+-- Задания конкретной группы по сроку выполнения
 SELECT task_id, title, description, due_at
 FROM tasks
 WHERE group_id = '10000000-0000-4000-8000-000000000001'
 ORDER BY due_at;
 
--- Просроченные задания конкретного студента
-SELECT t.task_id, t.title, t.kind, t.due_at, COALESCE(ts.status, 'not_started') AS status
-FROM students s
-JOIN tasks t ON (t.kind = 'personal' AND t.author_id = s.student_id)
-    OR (t.kind = 'shared' AND EXISTS (
-        SELECT 1 FROM group_members gm
-        WHERE gm.student_id = s.student_id AND gm.group_id = t.group_id
-    ))
-LEFT JOIN task_statuses ts ON ts.student_id = s.student_id AND ts.task_id = t.task_id
-WHERE s.student_id = '00000000-0000-4000-8000-000000000003'
-  AND t.due_at < NOW()
-  AND COALESCE(ts.status, 'not_started') <> 'done'
-ORDER BY t.due_at;
+-- Все просроченные задания
+SELECT task_id, title, kind, due_at
+FROM tasks
+WHERE due_at < NOW()
+ORDER BY due_at;
 
--- Пример создания личной задачи
+-- Пример создания личного задания
 -- INSERT INTO tasks
 --     (task_id, title, description, due_at, kind, author_id, group_id)
 -- VALUES (
@@ -139,7 +126,7 @@ ORDER BY t.due_at;
 --     '00000000-0000-4000-8000-000000000001', NULL
 -- );
 
--- Пример публикации общего задания админом группы
+-- Пример создания группового задания
 -- INSERT INTO tasks
 --     (task_id, title, description, due_at, kind, author_id, group_id)
 -- VALUES (
@@ -154,36 +141,26 @@ ORDER BY t.due_at;
 -- 5. СТАТУСЫ ВЫПОЛНЕНИЯ
 -- ============================================================
 
--- Служебная проверка БД. Статусы всех студентов по заданию недоступны в приложении, в том числе админу группы.
+-- Статусы всех студентов по конкретному заданию
 SELECT s.name AS student_name, ts.status, ts.changed_at
 FROM task_statuses ts
 JOIN students s ON s.student_id = ts.student_id
 WHERE ts.task_id = '20000000-0000-4000-8000-000000000001'
 ORDER BY s.name;
 
--- Дашборд студента. У Павла для «Задание_2.1» нет записи о статусе, в списке будет «не начато».
-SELECT t.task_id, t.title, t.kind, t.group_id, g.name AS group_name, t.due_at,
-       COALESCE(ts.status, 'not_started') AS status,
-       t.due_at < NOW() AS is_overdue,
-       t.due_at BETWEEN NOW() AND NOW() + INTERVAL '72 hours' AS is_urgent
-FROM students s
-JOIN tasks t ON (t.kind = 'personal' AND t.author_id = s.student_id)
-    OR (t.kind = 'shared' AND EXISTS (
-        SELECT 1 FROM group_members gm
-        WHERE gm.student_id = s.student_id AND gm.group_id = t.group_id
-    ))
-LEFT JOIN task_statuses ts ON ts.student_id = s.student_id AND ts.task_id = t.task_id
-LEFT JOIN groups g ON g.group_id = t.group_id
-WHERE s.student_id = '00000000-0000-4000-8000-000000000003'
-  AND COALESCE(ts.status, 'not_started') <> 'done'
+-- Все задания студента, для которых задан статус
+SELECT t.title, t.kind, t.due_at, ts.status, ts.changed_at
+FROM task_statuses ts
+JOIN tasks t ON t.task_id = ts.task_id
+WHERE ts.student_id = '00000000-0000-4000-8000-000000000002'
 ORDER BY t.due_at;
 
--- Пример первого изменения статуса Павлом для задания «Задание_2.1»
+-- Пример создания индивидуального статуса
 -- INSERT INTO task_statuses (student_id, task_id, status)
 -- VALUES (
 --     '00000000-0000-4000-8000-000000000003',
 --     '20000000-0000-4000-8000-000000000002',
---     'in_progress'
+--     'not_started'
 -- );
 
 -- Пример изменения статуса с обновлением времени
@@ -204,19 +181,19 @@ LEFT JOIN group_members gm ON gm.group_id = g.group_id
 GROUP BY g.group_id, g.name
 ORDER BY g.name;
 
--- Число личных задач и общих заданий
+-- Число личных и групповых заданий
 SELECT kind, COUNT(*) AS tasks_count
 FROM tasks
 GROUP BY kind
 ORDER BY kind;
 
--- Служебная проверка БД. Число записанных статусов каждого типа по всем студентам.
+-- Количество статусов по типам
 SELECT status, COUNT(*) AS students_tasks_count
 FROM task_statuses
 GROUP BY status
 ORDER BY status;
 
--- Служебная проверка БД. Статистика по записанным статусам всех студентов, без доступа из приложения.
+-- Статистика выполнения каждого задания (среди записанных статусов)
 SELECT t.task_id, t.title,
        COUNT(ts.student_id) AS statuses_count,
        COUNT(*) FILTER (WHERE ts.status = 'done') AS done_count,
@@ -227,7 +204,7 @@ LEFT JOIN task_statuses ts ON ts.task_id = t.task_id
 GROUP BY t.task_id, t.title
 ORDER BY t.title;
 
--- Для каждого студента считаем его группы и опубликованные им общие задания
+-- Число групп и групповых заданий у каждого студента
 SELECT s.student_id, s.name,
        COUNT(DISTINCT gm.group_id) AS groups_count,
        COUNT(DISTINCT t.task_id) AS authored_shared_tasks_count
